@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="bg_navy_top">#0D1230</color>
+    <color name="bg_navy_bottom">#04050D</color>
+    <color name="purple_accent">#9D7CFF</color>
+    <color name="purple_deep">#6C3BFF</color>
+    <color name="text_primary">#F4F1FF</color>
+    <color name="text_secondary">#B8B3DC</color>
+    <color name="text_muted">#6E6A99</color>
+    <color name="surface">#1A1E45</color>
+    <color name="surface_stroke">#2E3470</color>
+    <color name="seek_track">#33FFFFFF</color>
+</resources>
