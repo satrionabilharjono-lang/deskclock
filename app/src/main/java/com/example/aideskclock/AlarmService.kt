@@ -245,7 +245,7 @@ class AlarmService : Service() {
             .setContentText(note ?: a?.timeText() ?: getString(R.string.alarm_ringing))
             .setCategory(Notification.CATEGORY_ALARM)
             .setOngoing(true)
-            .setColor(ContextCompat.getColor(this, R.color.purple_deep))
+            .setColor(ThemeColors.get(this, R.color.purple_deep))
             .setVisibility(Notification.VISIBILITY_PUBLIC)
         if (a != null) {
             val open = PendingIntent.getActivity(

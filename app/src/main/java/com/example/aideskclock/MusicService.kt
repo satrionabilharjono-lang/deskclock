@@ -23,24 +23,19 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
-import kotlin.random.Random
 
-class MusicService : Service(),
-    MediaPlayer.OnPreparedListener,
-    MediaPlayer.OnCompletionListener,
-    MediaPlayer.OnErrorListener,
-    AudioManager.OnAudioFocusChangeListener {
+class MusicService : Service() {
 
     interface Listener {
         fun onSongChanged(song: Song?, art: Bitmap?)
         fun onPlayStateChanged(isPlaying: Boolean)
-        fun onMessage(text: String)
-        fun onModeChanged() {}
+        fun onModeChanged()
+        fun onError(message: String)
     }
 
     inner class LocalBinder : Binder() {
@@ -48,21 +43,41 @@ class MusicService : Service(),
     }
 
     companion object {
-        private const val TAG = "MusicService"
-        const val ACTION_PLAY_INDEX = "com.example.aideskclock.action.PLAY_INDEX"
-        const val ACTION_TOGGLE = "com.example.aideskclock.action.TOGGLE"
-        const val ACTION_NEXT = "com.example.aideskclock.action.NEXT"
-        const val ACTION_PREV = "com.example.aideskclock.action.PREV"
-        const val ACTION_STOP = "com.example.aideskclock.action.STOP"
+        const val ACTION_TOGGLE = "com.example.aideskclock.music.TOGGLE"
+        const val ACTION_PREV = "com.example.aideskclock.music.PREV"
+        const val ACTION_NEXT = "com.example.aideskclock.music.NEXT"
+        const val ACTION_PLAY_INDEX = "com.example.aideskclock.music.PLAY_INDEX"
+        const val ACTION_TOGGLE_SHUFFLE = "com.example.aideskclock.music.TOGGLE_SHUFFLE"
+        const val ACTION_CYCLE_REPEAT = "com.example.aideskclock.music.CYCLE_REPEAT"
+        const val ACTION_STOP_SERVICE = "com.example.aideskclock.music.STOP_SERVICE"
+
         const val EXTRA_INDEX = "index"
 
-        private const val CHANNEL_ID = "music_playback"
+        private const val TAG = "MusicService"
+        private const val CHANNEL_ID = "music_channel"
         private const val NOTIFICATION_ID = 42
-        private const val ART_SIZE = 320
-        private const val NOTIFICATION_ART_SIZE = 256
     }
 
+    private val binder = LocalBinder()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val artExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+
+    private lateinit var audioManager: AudioManager
+    private lateinit var notificationManager: NotificationManager
+
+    private var player: MediaPlayer? = null
+    private var isPlayerPrepared = false
+    private var focusRequest: AudioFocusRequest? = null
+
     var listener: Listener? = null
+
+    // State pemutaran
+    private var playlist: List<Song> = emptyList()
+    private var shuffleList: List<Int> = emptyList()
+    private var playIndex = -1 // indeks di playlist murni
+
+    var isPlaying = false
+        private set
 
     var shuffle = false
         private set
@@ -71,484 +86,418 @@ class MusicService : Service(),
     var repeatMode = 0
         private set
 
-    private val history = ArrayList<Int>()
-
-    fun toggleShuffle() {
-        shuffle = !shuffle
-        history.clear()
-        savePlayerPrefs()
-        listener?.onModeChanged()
-    }
-
-    fun cycleRepeat() {
-        repeatMode = (repeatMode + 1) % 3
-        savePlayerPrefs()
-        listener?.onModeChanged()
-    }
-
-    private fun savePlayerPrefs() {
-        getSharedPreferences("player", Context.MODE_PRIVATE).edit()
-            .putBoolean("shuffle", shuffle).putInt("repeat", repeatMode).apply()
-    }
-
-    private fun pushHistory() {
-        if (shuffle && currentIndex >= 0) {
-            history.add(currentIndex)
-            if (history.size > 50) history.removeAt(0)
-        }
-    }
-
-    /** Mengembalikan indeks berikutnya, atau -1 jika harus berhenti. */
-    private fun pickNext(auto: Boolean): Int {
-        val n = queue.size
-        if (n == 0) return -1
-        if (shuffle) {
-            if (n == 1) return if (auto && repeatMode == 0) -1 else 0
-            var r: Int
-            do {
-                r = Random.nextInt(n)
-            } while (r == currentIndex)
-            return r
-        }
-        if (currentIndex < n - 1) return currentIndex + 1
-        return if (repeatMode == 1 || !auto) 0 else -1
-    }
-
-    private val binder = LocalBinder()
-    private val main = Handler(Looper.getMainLooper())
-    private val artExecutor: ExecutorService = Executors.newSingleThreadExecutor()
-    private lateinit var audioManager: AudioManager
-    private lateinit var notificationManager: NotificationManager
-    private var focusRequest: AudioFocusRequest? = null
-
-    private val audioAttributes: AudioAttributes = AudioAttributes.Builder()
-        .setUsage(AudioAttributes.USAGE_MEDIA)
-        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
-        .build()
-
-    private var player: MediaPlayer? = null
-    private var prepared = false
-    private var playWhenReady = false
-    private var resumeOnFocusGain = false
-    private var asyncFailures = 0
-
-    private var queue: List<Song> = emptyList()
-    private var currentIndex = -1
-    private var notificationArt: Bitmap? = null
+    var currentSong: Song? = null
+        private set
 
     var currentArt: Bitmap? = null
         private set
 
-    val currentSong: Song? get() = queue.getOrNull(currentIndex)
-    val isPlaying: Boolean get() = playWhenReady && player != null
+    val position: Int
+        get() = try {
+            if (isPlayerPrepared) player?.currentPosition ?: 0 else 0
+        } catch (e: Exception) {
+            0
+        }
 
     val duration: Int
-        get() {
-            if (prepared) {
-                try {
-                    val d = player?.duration ?: 0
-                    if (d > 0) return d
-                } catch (e: IllegalStateException) {
-                    // abaikan
-                }
-            }
-            return (currentSong?.durationMs ?: 0L).toInt()
+        get() = try {
+            if (isPlayerPrepared) player?.duration ?: 0 else 0
+        } catch (e: Exception) {
+            0
         }
 
-    val position: Int
-        get() {
-            if (!prepared) return 0
-            return try {
-                player?.currentPosition ?: 0
-            } catch (e: IllegalStateException) {
-                0
-            }
-        }
-
-    private val noisyReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && isPlaying) {
-                pause(demote = true)
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focus ->
+        when (focus) {
+            AudioManager.AUDIOFOCUS_LOSS -> pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> pause()
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> player?.setVolume(0.2f, 0.2f)
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                player?.setVolume(1.0f, 1.0f)
+                // tidak otomatis lanjut jika di-pause pengguna
             }
         }
     }
 
-    // ---------------------------------------------------------------- lifecycle
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pause()
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val pp = getSharedPreferences("player", Context.MODE_PRIVATE)
-        shuffle = pp.getBoolean("shuffle", false)
-        repeatMode = pp.getInt("repeat", 0)
-
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= 26) {
-            val channel = NotificationChannel(
-                CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW
-            )
-            channel.setShowBadge(false)
-            notificationManager.createNotificationChannel(channel)
-        }
-        registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        createNotificationChannel()
+
+        val filter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        registerReceiver(noisyReceiver, filter)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Wajib di Android 8+: setiap startForegroundService harus diikuti startForeground.
-        promoteForeground()
-
         when (intent?.action) {
-            ACTION_PLAY_INDEX -> {
-                queue = PlaybackQueue.songs
-                history.clear()
-                playIndex(intent.getIntExtra(EXTRA_INDEX, 0))
-            }
             ACTION_TOGGLE -> togglePlayPause()
-            ACTION_NEXT -> next()
-            ACTION_PREV -> previous()
-            ACTION_STOP -> stopPlayback()
-        }
-
-        if (player == null) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            ACTION_PREV -> playPrev()
+            ACTION_NEXT -> playNext()
+            ACTION_PLAY_INDEX -> {
+                val idx = intent.getIntExtra(EXTRA_INDEX, -1)
+                if (idx >= 0) playIndex(idx)
+            }
+            ACTION_TOGGLE_SHUFFLE -> toggleShuffle()
+            ACTION_CYCLE_REPEAT -> cycleRepeat()
+            ACTION_STOP_SERVICE -> stopSelfAndForeground()
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        releasePlayer()
-        abandonFocus()
+        artExecutor.shutdownNow()
         try {
             unregisterReceiver(noisyReceiver)
-        } catch (e: IllegalArgumentException) {
-            // sudah tidak terdaftar
+        } catch (e: Exception) {
+            Log.w(TAG, "Gagal unregister noisyReceiver", e)
         }
-        artExecutor.shutdownNow()
-        main.removeCallbacksAndMessages(null)
+        abandonFocus()
+        releasePlayer()
         super.onDestroy()
     }
 
-    // ---------------------------------------------------------------- API untuk UI (binder)
+    // ---------------------------------------------------------------- kontrol utama
 
-    fun seekTo(ms: Int) {
-        if (!prepared) return
-        try {
-            player?.seekTo(ms)
-        } catch (e: IllegalStateException) {
-            Log.w(TAG, "seekTo gagal", e)
-        }
+    fun playIndex(index: Int) {
+        val src = PlaybackQueue.songs.ifEmpty { LibraryRepository.songs }
+        playlist = src
+        rebuildShuffle()
+        if (playlist.isEmpty() || index !in playlist.indices) return
+        playIndex = index
+        val song = playlist[index]
+        currentSong = song
+        currentArt = null
+
+        loadArtAsync(song)
+        playSongInternal(song)
     }
 
-    /** Dipanggil setelah library di-refresh. Hentikan playback jika lagu aktif sudah hilang. */
-    fun reloadQueue() {
-        val uri = currentSong?.uri ?: return
-        val library = LibraryRepository.songs
-        if (library.isNotEmpty() && library.none { it.uri == uri }) stopPlayback()
-    }
-
-    // ---------------------------------------------------------------- kontrol playback
-
-    private fun playIndex(startIndex: Int) {
-        if (queue.isEmpty()) {
-            stopPlayback()
+    fun togglePlayPause() {
+        if (currentSong == null) {
+            if (playlist.isEmpty()) ensureQueueFromLibrary()
+            if (playlist.isNotEmpty()) playIndex(0)
             return
         }
-        var index = startIndex.coerceIn(0, queue.size - 1)
-        for (attempt in queue.indices) {
-            val song = queue[index]
-            if (startPlayer(song, index)) return
-            listener?.onMessage(getString(R.string.error_cannot_play, song.title))
-            index = (index + 1) % queue.size
-        }
-        stopPlayback()
+        if (isPlaying) pause() else resume()
     }
 
-    private fun startPlayer(song: Song, index: Int): Boolean {
-        releasePlayer()
-        currentIndex = index
-        currentArt = null
-        notificationArt = null
-        playWhenReady = true
-        resumeOnFocusGain = false
-        requestFocus()
-        return try {
-            val mp = MediaPlayer()
-            player = mp
-            prepared = false
-            mp.setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
-            mp.setAudioAttributes(audioAttributes)
-            mp.setDataSource(applicationContext, Uri.parse(song.uri))
-            mp.setOnPreparedListener(this)
-            mp.setOnCompletionListener(this)
-            mp.setOnErrorListener(this)
-            mp.prepareAsync()
-            listener?.onSongChanged(song, null)
-            listener?.onPlayStateChanged(true)
-            loadArt(song)
-            promoteForeground()
-            true
+    fun resume() {
+        if (currentSong == null) return
+        if (requestFocus()) {
+            try {
+                player?.start()
+                isPlaying = true
+                startForegroundIfNeeded()
+                notifyPlayState()
+            } catch (e: Exception) {
+                Log.e(TAG, "Gagal resume", e)
+                notifyError("Gagal melanjutkan pemutaran")
+            }
+        }
+    }
+
+    fun pause() {
+        try {
+            player?.pause()
         } catch (e: Exception) {
-            // File dipindah/dihapus, izin hilang, atau format tidak didukung
-            Log.w(TAG, "Gagal membuka ${song.uri}", e)
-            releasePlayer()
-            false
+            Log.w(TAG, "Gagal pause", e)
+        }
+        isPlaying = false
+        stopForeground(STOP_FOREGROUND_DETACH)
+        updateNotification()
+        notifyPlayState()
+    }
+
+    fun playNext() {
+        if (playlist.isEmpty()) return
+        if (repeatMode == 2) {
+            // Ulangi 1 lagu
+            currentSong?.let { playSongInternal(it) }
+            return
+        }
+        val nextIdx = getNextIndex()
+        if (nextIdx >= 0) {
+            playIndex(nextIdx)
+        } else {
+            // Sudah di ujung playlist
+            pause()
+            seekTo(0)
         }
     }
 
-    private fun togglePlayPause() {
-        when {
-            player == null -> if (currentSong != null) playIndex(currentIndex)
-            playWhenReady -> pause(demote = true)
-            else -> resume()
-        }
-    }
-
-    private fun pause(demote: Boolean) {
-        if (!playWhenReady) return
-        playWhenReady = false
-        if (prepared) {
-            try {
-                player?.pause()
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "pause gagal", e)
-            }
-        }
-        listener?.onPlayStateChanged(false)
-        if (demote) demoteForeground() else updateNotification()
-    }
-
-    private fun resume() {
-        val mp = player ?: return
-        requestFocus()
-        playWhenReady = true
-        if (prepared) {
-            try {
-                mp.start()
-            } catch (e: IllegalStateException) {
-                Log.w(TAG, "start gagal", e)
-            }
-        }
-        listener?.onPlayStateChanged(true)
-        promoteForeground()
-    }
-
-    private fun next() {
-        val i = pickNext(auto = false)
-        if (i >= 0) {
-            pushHistory()
-            playIndex(i)
-        }
-    }
-
-    private fun previous() {
-        if (queue.isEmpty()) return
+    fun playPrev() {
+        if (playlist.isEmpty()) return
+        // Jika sudah diputar > 3 detik, lompat ke awal lagu
         if (position > 3000) {
             seekTo(0)
             return
         }
-        if (shuffle && history.isNotEmpty()) {
-            playIndex(history.removeAt(history.size - 1))
+        val prevIdx = getPrevIndex()
+        if (prevIdx >= 0) {
+            playIndex(prevIdx)
         } else {
-            playIndex((currentIndex - 1 + queue.size) % queue.size)
+            seekTo(0)
         }
     }
 
-    private fun stopPlayback() {
-        playWhenReady = false
-        resumeOnFocusGain = false
-        releasePlayer()
-        abandonFocus()
-        currentIndex = -1
-        currentArt = null
-        notificationArt = null
-        listener?.onSongChanged(null, null)
-        listener?.onPlayStateChanged(false)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
-    }
-
-    private fun releasePlayer() {
+    fun seekTo(msec: Int) {
         try {
-            player?.release()
+            if (isPlayerPrepared) player?.seekTo(msec)
         } catch (e: Exception) {
-            Log.w(TAG, "release gagal", e)
+            Log.w(TAG, "Gagal seekTo", e)
         }
-        player = null
-        prepared = false
     }
 
-    // ---------------------------------------------------------------- MediaPlayer callbacks
-
-    override fun onPrepared(mp: MediaPlayer) {
-        if (mp !== player) return
-        prepared = true
-        asyncFailures = 0
-        if (playWhenReady) mp.start()
-        listener?.onPlayStateChanged(playWhenReady)
+    fun toggleShuffle() {
+        shuffle = !shuffle
+        rebuildShuffle()
+        listener?.onModeChanged()
         updateNotification()
     }
 
-    override fun onCompletion(mp: MediaPlayer) {
-        if (mp !== player) return
-        if (repeatMode == 2) {
-            playIndex(currentIndex)
+    fun cycleRepeat() {
+        repeatMode = (repeatMode + 1) % 3
+        listener?.onModeChanged()
+        updateNotification()
+    }
+
+    fun reloadQueue() {
+        val newSongs = PlaybackQueue.songs.ifEmpty { LibraryRepository.songs }
+        playlist = newSongs
+        rebuildShuffle()
+        // Sesuaikan playIndex jika lagu yang sama masih ada
+        currentSong?.let { cur ->
+            val idx = playlist.indexOfFirst { it.uri == cur.uri }
+            if (idx >= 0) playIndex = idx
+        }
+    }
+
+    // ---------------------------------------------------------------- internal player
+
+    private fun ensureQueueFromLibrary() {
+        if (playlist.isEmpty()) {
+            val src = PlaybackQueue.songs.ifEmpty { LibraryRepository.songs }
+            playlist = src
+            rebuildShuffle()
+        }
+    }
+
+    private fun rebuildShuffle() {
+        val size = playlist.size
+        if (size == 0) {
+            shuffleList = emptyList()
             return
         }
-        val i = pickNext(auto = true)
-        if (i >= 0) {
-            pushHistory()
-            playIndex(i)
+        val list = (0 until size).toMutableList()
+        list.shuffle()
+        // Pastikan lagu yang sedang diputar ditaruh di depan acakan
+        if (playIndex >= 0 && playIndex < playlist.size) {
+            list.remove(playIndex)
+            list.add(0, playIndex)
+        }
+        shuffleList = list
+    }
+
+    private fun getNextIndex(): Int {
+        if (playlist.isEmpty()) return -1
+        return if (shuffle) {
+            val orderPos = shuffleList.indexOf(playIndex)
+            if (orderPos in 0 until shuffleList.size - 1) {
+                shuffleList[orderPos + 1]
+            } else if (repeatMode == 1) {
+                shuffleList.firstOrNull() ?: -1
+            } else -1
         } else {
-            stopPlayback()
+            if (playIndex in 0 until playlist.size - 1) {
+                playIndex + 1
+            } else if (repeatMode == 1) {
+                0
+            } else -1
         }
     }
 
-    override fun onError(mp: MediaPlayer, what: Int, extra: Int): Boolean {
-        if (mp !== player) return true
-        main.post { handleAsyncError() }
-        return true
-    }
-
-    private fun handleAsyncError() {
-        val song = currentSong ?: return
-        listener?.onMessage(getString(R.string.error_cannot_play, song.title))
-        asyncFailures++
-        if (asyncFailures >= queue.size) {
-            asyncFailures = 0
-            stopPlayback()
+    private fun getPrevIndex(): Int {
+        if (playlist.isEmpty()) return -1
+        return if (shuffle) {
+            val orderPos = shuffleList.indexOf(playIndex)
+            if (orderPos > 0) {
+                shuffleList[orderPos - 1]
+            } else if (repeatMode == 1) {
+                shuffleList.lastOrNull() ?: -1
+            } else -1
         } else {
-            playIndex((currentIndex + 1) % queue.size)
+            if (playIndex > 0) {
+                playIndex - 1
+            } else if (repeatMode == 1) {
+                playlist.size - 1
+            } else -1
         }
     }
 
-    // ---------------------------------------------------------------- audio focus
+    private fun playSongInternal(song: Song) {
+        releasePlayer()
+        if (!requestFocus()) {
+            notifyError("Gagal mendapatkan Audio Focus")
+            return
+        }
 
-    private fun requestFocus(): Boolean {
-        val result = if (Build.VERSION.SDK_INT >= 26) {
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
-                .setAudioAttributes(audioAttributes)
-                .setOnAudioFocusChangeListener(this)
-                .build()
-            focusRequest = req
-            audioManager.requestAudioFocus(req)
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.requestAudioFocus(
-                this, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN
+        val mp = MediaPlayer()
+        player = mp
+        try {
+            mp.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
             )
-        }
-        return result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-    }
-
-    private fun abandonFocus() {
-        if (Build.VERSION.SDK_INT >= 26) {
-            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
-            focusRequest = null
-        } else {
-            @Suppress("DEPRECATION")
-            audioManager.abandonAudioFocus(this)
-        }
-    }
-
-    override fun onAudioFocusChange(change: Int) {
-        when (change) {
-            AudioManager.AUDIOFOCUS_GAIN -> {
-                try {
-                    player?.setVolume(1f, 1f)
-                } catch (e: IllegalStateException) {
-                    // abaikan
-                }
-                if (resumeOnFocusGain) {
-                    resumeOnFocusGain = false
-                    resume()
-                }
+            mp.setDataSource(applicationContext, Uri.parse(song.uri))
+            mp.setOnPreparedListener {
+                isPlayerPrepared = true
+                mp.start()
+                isPlaying = true
+                startForegroundIfNeeded()
+                notifySong()
+                notifyPlayState()
             }
-            AudioManager.AUDIOFOCUS_LOSS -> {
-                resumeOnFocusGain = false
-                pause(demote = true)
+            mp.setOnCompletionListener {
+                playNext()
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
-                if (isPlaying) {
-                    resumeOnFocusGain = true
-                    pause(demote = false)
-                }
+            mp.setOnErrorListener { _, what, extra ->
+                Log.e(TAG, "MediaPlayer error: $what / $extra")
+                isPlayerPrepared = false
+                isPlaying = false
+                notifyPlayState()
+                notifyError(getString(R.string.error_cannot_play, song.title))
+                true
             }
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                try {
-                    player?.setVolume(0.2f, 0.2f)
-                } catch (e: IllegalStateException) {
-                    // abaikan
-                }
-            }
+            mp.prepareAsync()
+        } catch (e: Exception) {
+            Log.e(TAG, "Gagal menyiapkan MediaPlayer untuk ${song.uri}", e)
+            releasePlayer()
+            isPlaying = false
+            notifyPlayState()
+            notifyError(getString(R.string.error_cannot_play, song.title))
         }
     }
 
-    // ---------------------------------------------------------------- album art
-
-    private fun loadArt(song: Song) {
-        artExecutor.execute {
-            var bmp: Bitmap? = null
-            val retriever = MediaMetadataRetriever()
+    private fun releasePlayer() {
+        isPlayerPrepared = false
+        player?.let {
             try {
-                retriever.setDataSource(applicationContext, Uri.parse(song.uri))
-                retriever.embeddedPicture?.let { bmp = decodeArt(it) }
+                it.stop()
             } catch (e: Exception) {
-                // tidak ada art / file tidak terbaca
-            } finally {
-                try {
-                    retriever.release()
-                } catch (e: Exception) {
-                    // abaikan
-                }
+                // abaikan
             }
-            val small = bmp?.let { scaleDown(it, NOTIFICATION_ART_SIZE) }
-            main.post {
-                if (currentSong?.uri == song.uri && player != null) {
+            try {
+                it.release()
+            } catch (e: Exception) {
+                // abaikan
+            }
+        }
+        player = null
+    }
+
+    // ------------------------------------------------------------ sampul album
+
+    private fun loadArtAsync(song: Song) {
+        artExecutor.execute {
+            val bmp = extractArt(song)
+            mainHandler.post {
+                if (currentSong?.id == song.id) {
                     currentArt = bmp
-                    notificationArt = small
-                    listener?.onSongChanged(song, bmp)
+                    notifySong()
                     updateNotification()
                 }
             }
         }
     }
 
-    private fun decodeArt(data: ByteArray): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
-        var sample = 1
-        while (bounds.outWidth / (sample * 2) >= ART_SIZE &&
-            bounds.outHeight / (sample * 2) >= ART_SIZE
-        ) sample *= 2
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = sample
-            inPreferredConfig = Bitmap.Config.RGB_565
+    private fun extractArt(song: Song): Bitmap? {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            if (song.uri.startsWith("file://") || song.uri.startsWith("/")) {
+                val path = Uri.parse(song.uri).path ?: song.uri
+                mmr.setDataSource(path)
+            } else {
+                mmr.setDataSource(applicationContext, Uri.parse(song.uri))
+            }
+            val raw = mmr.embeddedPicture ?: return null
+            val opt = BitmapFactory.Options().apply { inSampleSize = 2 }
+            BitmapFactory.decodeByteArray(raw, 0, raw.size, opt)
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                mmr.release()
+            } catch (e: Exception) {
+                // abaikan
+            }
         }
-        return BitmapFactory.decodeByteArray(data, 0, data.size, opts)
     }
 
-    private fun scaleDown(src: Bitmap, max: Int): Bitmap {
-        val longest = maxOf(src.width, src.height)
-        if (longest <= max) return src
-        val ratio = max.toFloat() / longest
-        return Bitmap.createScaledBitmap(
-            src, (src.width * ratio).toInt().coerceAtLeast(1),
-            (src.height * ratio).toInt().coerceAtLeast(1), true
-        )
+    // ------------------------------------------------------------ Audio Focus
+
+    @Suppress("DEPRECATION")
+    private fun requestFocus(): Boolean {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val attr = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                .build()
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                .setAudioAttributes(attr)
+                .setOnAudioFocusChangeListener(audioFocusListener)
+                .build()
+            focusRequest = req
+            return audioManager.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        } else {
+            return audioManager.requestAudioFocus(
+                audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN
+            ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }
     }
 
-    // ---------------------------------------------------------------- notifikasi & foreground
+    @Suppress("DEPRECATION")
+    private fun abandonFocus() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+            focusRequest = null
+        } else {
+            audioManager.abandonAudioFocus(audioFocusListener)
+        }
+    }
 
-    private fun promoteForeground() {
+    // ------------------------------------------------------------ notifikasi
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= 26) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Kontrol pemutar musik"
+                setShowBadge(false)
+            }
+            notificationManager.createNotificationChannel(ch)
+        }
+    }
+
+    private fun startForegroundIfNeeded() {
+        val n = buildNotification()
         try {
-            val n = buildNotification()
             if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(
-                    NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             } else {
                 startForeground(NOTIFICATION_ID, n)
             }
@@ -557,75 +506,104 @@ class MusicService : Service(),
         }
     }
 
-    private fun demoteForeground() {
-        stopForeground(STOP_FOREGROUND_DETACH)
-        updateNotification()
-    }
-
     private fun updateNotification() {
-        if (player == null) return
-        try {
+        if (currentSong != null) {
             notificationManager.notify(NOTIFICATION_ID, buildNotification())
-        } catch (e: Exception) {
-            Log.w(TAG, "notify gagal", e)
         }
     }
 
-    private fun immutableFlags(): Int =
-        PendingIntent.FLAG_UPDATE_CURRENT or
-            (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+    private fun stopSelfAndForeground() {
+        pause()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun buildNotification(): Notification {
+        val song = currentSong
+        val title = song?.title ?: getString(R.string.no_song_selected)
+        val artist = song?.artist ?: getString(R.string.unknown_artist)
+
+        val openIntent = PendingIntent.getActivity(
+            this, 0,
+            Intent(this, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_PAGE, 1)
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            pendingIntentFlags()
+        )
+
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+
+        val style = if (Build.VERSION.SDK_INT >= 21) {
+            @Suppress("DEPRECATION")
+            android.app.Notification.MediaStyle()
+                .setShowActionsInCompactView(0, 1, 2)
+        } else null
+
+        if (style != null) {
+            @Suppress("DEPRECATION")
+            builder.setStyle(style)
+        }
+
+        builder.setSmallIcon(R.drawable.ic_music)
+            .setContentTitle(title)
+            .setContentText(artist)
+            .setLargeIcon(currentArt)
+            .setContentIntent(openIntent)
+            .setOngoing(isPlaying)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setColor(ThemeColors.get(this, R.color.purple_deep))
+
+        // Action Prev
+        builder.addAction(
+            R.drawable.ic_prev,
+            getString(R.string.action_prev),
+            servicePendingIntent(ACTION_PREV, 1)
+        )
+
+        // Action Play/Pause
+        val playIcon = if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play
+        val playTitle = if (isPlaying) getString(R.string.action_pause) else getString(R.string.action_play)
+        builder.addAction(playIcon, playTitle, servicePendingIntent(ACTION_TOGGLE, 2))
+
+        // Action Next
+        builder.addAction(
+            R.drawable.ic_next,
+            getString(R.string.action_next),
+            servicePendingIntent(ACTION_NEXT, 3)
+        )
+
+        return builder.build()
+    }
 
     private fun servicePendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(this, MusicService::class.java).setAction(action)
         return if (Build.VERSION.SDK_INT >= 26) {
-            PendingIntent.getForegroundService(this, requestCode, intent, immutableFlags())
+            PendingIntent.getForegroundService(this, requestCode, intent, pendingIntentFlags())
         } else {
-            PendingIntent.getService(this, requestCode, intent, immutableFlags())
+            PendingIntent.getService(this, requestCode, intent, pendingIntentFlags())
         }
     }
 
-    private fun openAppPendingIntent(): PendingIntent {
-        val intent = Intent(this, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_PAGE, 1)
-            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        return PendingIntent.getActivity(this, 0, intent, immutableFlags())
+    private fun pendingIntentFlags(): Int =
+        PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
+
+    // ------------------------------------------------------------ callback listener
+
+    private fun notifySong() {
+        mainHandler.post { listener?.onSongChanged(currentSong, currentArt) }
     }
 
-    @Suppress("DEPRECATION")
-    private fun buildNotification(): Notification {
-        val song = currentSong
-        val playing = playWhenReady
-        val builder = if (Build.VERSION.SDK_INT >= 26) {
-            Notification.Builder(this, CHANNEL_ID)
-        } else {
-            Notification.Builder(this).setPriority(Notification.PRIORITY_LOW)
-        }
-        builder
-            .setSmallIcon(R.drawable.ic_music)
-            .setContentTitle(song?.title ?: getString(R.string.app_name))
-            .setContentText(song?.artist ?: "")
-            .setLargeIcon(notificationArt)
-            .setContentIntent(openAppPendingIntent())
-            .setDeleteIntent(servicePendingIntent(ACTION_STOP, 4))
-            .setOngoing(playing)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .setColor(ContextCompat.getColor(this, R.color.purple_deep))
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(
-                R.drawable.ic_prev, getString(R.string.action_prev),
-                servicePendingIntent(ACTION_PREV, 1)
-            )
-            .addAction(
-                if (playing) R.drawable.ic_pause else R.drawable.ic_play,
-                getString(if (playing) R.string.action_pause else R.string.action_play),
-                servicePendingIntent(ACTION_TOGGLE, 2)
-            )
-            .addAction(
-                R.drawable.ic_next, getString(R.string.action_next),
-                servicePendingIntent(ACTION_NEXT, 3)
-            )
-            .setStyle(Notification.MediaStyle().setShowActionsInCompactView(0, 1, 2))
-        return builder.build()
+    private fun notifyPlayState() {
+        mainHandler.post { listener?.onPlayStateChanged(isPlaying) }
+    }
+
+    private fun notifyError(msg: String) {
+        mainHandler.post { listener?.onError(msg) }
     }
 }

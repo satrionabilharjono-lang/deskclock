@@ -55,6 +55,6 @@ fun stylePill(tv: TextView, on: Boolean) {
     tv.setBackgroundResource(if (on) R.drawable.bg_pill_button else R.drawable.bg_pill_outline)
     tv.setPadding(l, t, r, b)
     tv.setTextColor(
-        if (on) 0xFFFFFFFF.toInt() else ContextCompat.getColor(tv.context, R.color.purple_accent)
+        if (on) 0xFFFFFFFF.toInt() else ThemeColors.get(tv.context, R.color.purple_accent)
     )
 }

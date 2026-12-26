@@ -1,8 +1,14 @@
 package com.example.aideskclock
 
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.view.TextureView
 import android.view.View
@@ -24,9 +30,38 @@ class ClockFragment : Fragment(R.layout.fragment_clock) {
     private lateinit var liveVideo: TextureView
     private lateinit var liveOverlay: View
     private lateinit var live: LiveBackground
+    private lateinit var clockVisualizer: VisualizerView
+    private lateinit var tvClockSongInfo: TextView
 
     private val slotFormat = SimpleDateFormat("HH:mm", Locale("id", "ID"))
     private val handler = Handler(Looper.getMainLooper())
+
+    private var service: MusicService? = null
+    private var bound = false
+    private var boundContext: Context? = null
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            val s = (binder as MusicService.LocalBinder).getService()
+            service = s
+            s.listener = object : MusicService.Listener {
+                override fun onSongChanged(song: Song?, art: Bitmap?) {
+                    renderClockVisualizer()
+                }
+                override fun onPlayStateChanged(isPlaying: Boolean) {
+                    renderClockVisualizer()
+                }
+                override fun onModeChanged() {}
+                override fun onError(message: String) {}
+            }
+            renderClockVisualizer()
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            service = null
+            renderClockVisualizer()
+        }
+    }
 
     /** Tiap detik jika detik ditampilkan, selain itu hanya tiap menit (hemat baterai). */
     private val tick = object : Runnable {
@@ -59,6 +94,9 @@ class ClockFragment : Fragment(R.layout.fragment_clock) {
         tvWeatherCity = view.findViewById(R.id.tvWeatherCity)
         liveVideo = view.findViewById(R.id.liveVideo)
         liveOverlay = view.findViewById(R.id.liveOverlay)
+        clockVisualizer = view.findViewById(R.id.clockVisualizer)
+        tvClockSongInfo = view.findViewById(R.id.tvClockSongInfo)
+
         live = LiveBackground(
             liveVideo,
             onFail = { msg -> onLiveFailed(msg) },
@@ -66,10 +104,16 @@ class ClockFragment : Fragment(R.layout.fragment_clock) {
         )
     }
 
+    override fun onStart() {
+        super.onStart()
+        bindMusicService()
+    }
+
     override fun onResume() {
         super.onResume()
         applyLook()
         renderWeather()
+        renderClockVisualizer()
         applyLive()
         handler.removeCallbacks(tick)
         handler.post(tick)
@@ -85,10 +129,34 @@ class ClockFragment : Fragment(R.layout.fragment_clock) {
         super.onPause()
     }
 
+    override fun onStop() {
+        unbindMusicService()
+        super.onStop()
+    }
+
     override fun onDestroyView() {
         handler.removeCallbacksAndMessages(null)
         live.stop()
         super.onDestroyView()
+    }
+
+    private fun bindMusicService() {
+        if (bound) return
+        val app = requireContext().applicationContext
+        boundContext = app
+        val intent = Intent(app, MusicService::class.java)
+        bound = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun unbindMusicService() {
+        if (!bound) return
+        boundContext?.let {
+            service?.listener = null
+            it.unbindService(connection)
+        }
+        bound = false
+        boundContext = null
+        service = null
     }
 
     private fun applyLook() {
@@ -99,6 +167,33 @@ class ClockFragment : Fragment(R.layout.fragment_clock) {
         tvWeatherText.setTextColor(p.textSecondary)
         tvWeatherCity.setTextColor(p.textSecondary)
         tvWeatherText.setShadowLayer(8f, 0f, 0f, 0xAA000000.toInt())
+    }
+
+    private fun renderClockVisualizer() {
+        val ctx = context ?: return
+        val vOpts = VisualizerPrefs.load(ctx)
+        val s = service
+        val playingNow = s?.isPlaying == true
+        val song = s?.currentSong
+
+        if (vOpts.showOnClock && song != null) {
+            clockVisualizer.visibility = View.VISIBLE
+            clockVisualizer.options = vOpts
+            val p = ThemeManager.palette(ctx)
+            clockVisualizer.setColors(p.textPrimary, p.accent, p.accentDeep, p.textMuted, p.surface, p.bgBottom)
+            clockVisualizer.isPlaying = playingNow
+
+            if (vOpts.showSongInfoOnClock) {
+                tvClockSongInfo.text = "🎵 ${song.title} • ${song.artist}"
+                tvClockSongInfo.setTextColor(p.textSecondary)
+                tvClockSongInfo.visibility = View.VISIBLE
+            } else {
+                tvClockSongInfo.visibility = View.GONE
+            }
+        } else {
+            clockVisualizer.visibility = View.GONE
+            tvClockSongInfo.visibility = View.GONE
+        }
     }
 
     // ------------------------------------------------------------ live wallpaper

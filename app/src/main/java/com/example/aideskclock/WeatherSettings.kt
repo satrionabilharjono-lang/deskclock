@@ -139,7 +139,7 @@ class WeatherSettings(private val fragment: Fragment, root: View) {
         fun selected(level: Int): Region? = lists[level].getOrNull(pickers[level].value)
 
         val summary = TextView(act)
-        summary.setTextColor(ContextCompat.getColor(act, R.color.purple_accent))
+        summary.setTextColor(ThemeColors.get(act, R.color.purple_accent))
         summary.textSize = 13f
         summary.gravity = Gravity.CENTER
         summary.setPadding(0, (6 * d).toInt(), 0, 0)
@@ -185,7 +185,7 @@ class WeatherSettings(private val fragment: Fragment, root: View) {
             col.gravity = Gravity.CENTER_HORIZONTAL
             val label = TextView(act)
             label.setText(titles[i])
-            label.setTextColor(ContextCompat.getColor(act, R.color.text_muted))
+            label.setTextColor(ThemeColors.get(act, R.color.text_muted))
             label.textSize = 11f
             label.gravity = Gravity.CENTER
             col.addView(label)
@@ -225,7 +225,7 @@ class WeatherSettings(private val fragment: Fragment, root: View) {
     /** Teks roda dibuat terang dan besar agar terlihat di dialog gelap. */
     private fun stylePicker(p: NumberPicker) {
         p.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-        val color = ContextCompat.getColor(act, R.color.text_primary)
+        val color = ThemeColors.get(act, R.color.text_primary)
         for (i in 0 until p.childCount) {
             val v = p.getChildAt(i)
             if (v is EditText) {

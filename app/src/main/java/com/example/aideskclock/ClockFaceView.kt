@@ -383,7 +383,7 @@ class ClockFaceView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
         val mid = r.centerY()
         if (top) c.clipRect(r.left, r.top, r.right, mid) else c.clipRect(r.left, mid, r.right, r.bottom)
         val rad = r.width() * 0.1f
-        c.drawRoundRect(r, rad, rad, P(cSurface))
+        c.drawRoundRect(r, rad, rad, P(al(cSurface, 140)))
         val pt = P(cPrimary, tfBold)
         text(
             c, ch.toString(), pt,
@@ -626,7 +626,7 @@ class ClockFaceView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
 
     private fun terminal(c: Canvas, a: RectF, t: Tm) {
         val rad = min(a.width(), a.height()) * 0.05f
-        c.drawRoundRect(a, rad, rad, P(al(cSurface, 235)))
+        c.drawRoundRect(a, rad, rad, P(al(cSurface, 90)))
         c.drawRoundRect(a, rad, rad, P(al(cAccent, 130), null, Paint.Style.STROKE, 1.5f * density))
         val ip = RectF(
             a.left + a.width() * 0.04f, a.top + a.height() * 0.07f,
@@ -741,7 +741,7 @@ class ClockFaceView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
         val r = min(face.width(), face.height()) / 2f * 0.96f
         val cx = face.centerX()
         val cy = face.centerY()
-        c.drawCircle(cx, cy, r, P(al(cSurface, 255)))
+        c.drawCircle(cx, cy, r, P(al(cSurface, 90)))
         c.drawCircle(cx, cy, r, P(al(cAccent, 150), null, Paint.Style.STROKE, r * 0.03f))
         for (i in 0 until 60) {
             val rad = Math.toRadians(i * 6.0 - 90.0)
@@ -791,7 +791,7 @@ class ClockFaceView @JvmOverloads constructor(ctx: Context, attrs: AttributeSet?
         val ch = a.height() * 0.58f
         val r = RectF(a.centerX() - cw / 2f, a.centerY() - ch / 2f, a.centerX() + cw / 2f, a.centerY() + ch / 2f)
         val rad = ch * 0.18f
-        c.drawRoundRect(r, rad, rad, P(al(cSurface, 240)))
+        c.drawRoundRect(r, rad, rad, P(al(cSurface, 90)))
         c.drawRoundRect(r, rad, rad, P(al(cAccent, 140), null, Paint.Style.STROKE, 1.5f * density))
         val inner = RectF(r.left + cw * 0.06f, r.top + ch * 0.10f, r.right - cw * 0.06f, r.bottom - ch * 0.10f)
         val (m, meta) = splitMeta(inner)

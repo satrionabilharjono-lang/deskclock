@@ -22,7 +22,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:textColor="@color/text_muted"
+            android:textColor="?attr/cTextMuted"
             android:textSize="13sp" />
 
         <ImageView
@@ -32,7 +32,7 @@
             android:layout_gravity="center"
             android:importantForAccessibility="no"
             android:src="@drawable/ic_music"
-            app:tint="@color/purple_accent"
+            app:tint="?attr/cAccent"
             android:visibility="gone" />
     </FrameLayout>
 
@@ -50,7 +50,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/text_primary"
+            android:textColor="?attr/cTextPrimary"
             android:textSize="15sp" />
 
         <TextView
@@ -59,7 +59,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/text_muted"
+            android:textColor="?attr/cTextMuted"
             android:textSize="12sp" />
     </LinearLayout>
 
@@ -68,7 +68,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginEnd="10dp"
-        android:textColor="@color/text_secondary"
+        android:textColor="?attr/cTextSecondary"
         android:textSize="12sp" />
 
 </LinearLayout>

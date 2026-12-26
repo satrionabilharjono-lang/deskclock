@@ -3,7 +3,10 @@ package com.example.aideskclock
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.media.AudioManager
 import android.os.Bundle
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -14,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.viewpager2.adapter.FragmentStateAdapter
 import androidx.viewpager2.widget.ViewPager2
+import kotlin.math.abs
 
 class MainActivity : AppCompatActivity() {
 
@@ -24,7 +28,62 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var pager: ViewPager2
     private lateinit var alarmOverlay: View
+    private lateinit var sleepOverlay: View
     private val alarmListener: () -> Unit = { updateAlarmOverlay() }
+
+    var isSleeping = false
+        private set
+
+    private var scrollYAccumulator = 0f
+
+    private val gestureDetector by lazy {
+        GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean {
+                scrollYAccumulator = 0f
+                return false
+            }
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                toggleSleepMode()
+                return true
+            }
+
+            override fun onScroll(
+                e1: MotionEvent?,
+                e2: MotionEvent,
+                distanceX: Float,
+                distanceY: Float
+            ): Boolean {
+                if (isSleeping || e1 == null) return false
+                // HANYA aktif pada halaman CLOCK (pager.currentItem == 0). Matikan pada halaman Music & Settings!
+                if (pager.currentItem != 0) return false
+                val width = resources.displayMetrics.widthPixels
+                if (e1.x > width / 2f && abs(distanceY) > abs(distanceX)) {
+                    scrollYAccumulator += distanceY
+                    val threshold = 20f * resources.displayMetrics.density
+                    val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    if (scrollYAccumulator >= threshold) {
+                        am.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            AudioManager.ADJUST_RAISE,
+                            AudioManager.FLAG_SHOW_UI
+                        )
+                        scrollYAccumulator = 0f
+                        return true
+                    } else if (scrollYAccumulator <= -threshold) {
+                        am.adjustStreamVolume(
+                            AudioManager.STREAM_MUSIC,
+                            AudioManager.ADJUST_LOWER,
+                            AudioManager.FLAG_SHOW_UI
+                        )
+                        scrollYAccumulator = 0f
+                        return true
+                    }
+                }
+                return false
+            }
+        })
+    }
 
     private class Pages(a: FragmentActivity) : FragmentStateAdapter(a) {
         override fun getItemCount() = 3
@@ -44,6 +103,8 @@ class MainActivity : AppCompatActivity() {
         if (savedInstanceState == null) AlarmScheduler.rescheduleAll(applicationContext)
 
         alarmOverlay = findViewById(R.id.alarmOverlay)
+        sleepOverlay = findViewById(R.id.sleepOverlay)
+
         findViewById<View>(R.id.btnOverlayStop).setOnClickListener { sendAlarm(AlarmService.ACTION_STOP) }
         findViewById<View>(R.id.btnOverlaySnooze).setOnClickListener { sendAlarm(AlarmService.ACTION_SNOOZE) }
 
@@ -64,11 +125,36 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isSleeping) {
+                    toggleSleepMode()
+                    return
+                }
                 if (alarmOverlay.visibility == View.VISIBLE) return // alarm harus di-Stop dulu
                 if (pager.currentItem > 0) pager.currentItem = pager.currentItem - 1
                 else finish()
             }
         })
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        gestureDetector.onTouchEvent(ev)
+        return super.dispatchTouchEvent(ev)
+    }
+
+    fun toggleSleepMode() {
+        isSleeping = !isSleeping
+        val lp = window.attributes
+        if (isSleeping) {
+            sleepOverlay.visibility = View.VISIBLE
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            lp.screenBrightness = 0.01f
+            window.attributes = lp
+        } else {
+            sleepOverlay.visibility = View.GONE
+            lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            window.attributes = lp
+            applyScreenFlag()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -121,7 +207,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Layar dijaga menyala hanya di halaman Clock dan jika diaktifkan di Settings. */
     fun applyScreenFlag() {
-        if (pager.currentItem == 0 && Prefs.keepScreenOn(this)) {
+        if (!isSleeping && pager.currentItem == 0 && Prefs.keepScreenOn(this)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)

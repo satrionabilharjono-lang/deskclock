@@ -25,7 +25,7 @@
         android:layout_marginTop="14dp"
         android:letterSpacing="0.3"
         android:text="@string/music_title"
-        android:textColor="@color/purple_accent"
+        android:textColor="?attr/cAccent"
         android:textSize="12sp"
         android:textStyle="bold"
         app:layout_constraintStart_toStartOf="parent"
@@ -53,6 +53,19 @@
             android:orientation="vertical"
             android:paddingEnd="10dp">
 
+            <!-- HERO MUSIC VISUALIZER VIEW -->
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="100dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_art">
+
+                <com.example.aideskclock.VisualizerView
+                    android:id="@+id/musicVisualizer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+            </FrameLayout>
+
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -61,8 +74,8 @@
 
                 <ImageView
                     android:id="@+id/ivArt"
-                    android:layout_width="112dp"
-                    android:layout_height="112dp"
+                    android:layout_width="96dp"
+                    android:layout_height="96dp"
                     android:background="@drawable/bg_art"
                     android:clipToOutline="true"
                     android:contentDescription="@string/album_art_description"
@@ -81,7 +94,7 @@
                         android:layout_height="wrap_content"
                         android:letterSpacing="0.2"
                         android:text="@string/now_playing"
-                        android:textColor="@color/purple_accent"
+                        android:textColor="?attr/cAccent"
                         android:textSize="10sp"
                         android:textStyle="bold" />
 
@@ -93,8 +106,8 @@
                         android:ellipsize="marquee"
                         android:marqueeRepeatLimit="marquee_forever"
                         android:singleLine="true"
-                        android:textColor="@color/text_primary"
-                        android:textSize="20sp"
+                        android:textColor="?attr/cTextPrimary"
+                        android:textSize="18sp"
                         android:textStyle="bold"
                         tools:text="Judul Lagu" />
 
@@ -105,8 +118,8 @@
                         android:layout_marginTop="2dp"
                         android:ellipsize="end"
                         android:maxLines="1"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="14sp"
+                        android:textColor="?attr/cTextSecondary"
+                        android:textSize="13sp"
                         tools:text="Nama Artis" />
                 </LinearLayout>
             </LinearLayout>
@@ -114,7 +127,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
+                android:layout_marginTop="10dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -124,7 +137,7 @@
                     android:layout_height="wrap_content"
                     android:minWidth="38dp"
                     android:text="0:00"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="?attr/cTextSecondary"
                     android:textSize="12sp"
                     tools:ignore="HardcodedText" />
 
@@ -137,8 +150,8 @@
                     android:paddingTop="8dp"
                     android:paddingBottom="8dp"
                     android:progressBackgroundTint="@color/seek_track"
-                    android:progressTint="@color/purple_accent"
-                    android:thumbTint="@color/purple_accent" />
+                    android:progressTint="?attr/cAccent"
+                    android:thumbTint="?attr/cAccent" />
 
                 <TextView
                     android:id="@+id/tvDuration"
@@ -147,7 +160,7 @@
                     android:minWidth="38dp"
                     android:gravity="end"
                     android:text="0:00"
-                    android:textColor="@color/text_secondary"
+                    android:textColor="?attr/cTextSecondary"
                     android:textSize="12sp"
                     tools:ignore="HardcodedText" />
             </LinearLayout>
@@ -155,7 +168,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:gravity="center"
                 android:orientation="horizontal">
 
@@ -163,7 +176,7 @@
                     android:id="@+id/btnShuffle"
                     android:layout_width="40dp"
                     android:layout_height="40dp"
-                    android:background="@drawable/bg_icon_ripple"
+                    android:background="@drawable/bg_icon_outline"
                     android:contentDescription="@string/shuffle_description"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
@@ -174,7 +187,7 @@
                     android:layout_width="48dp"
                     android:layout_height="48dp"
                     android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_icon_ripple"
+                    android:background="@drawable/bg_icon_outline"
                     android:contentDescription="@string/action_prev"
                     android:padding="11dp"
                     android:scaleType="fitCenter"
@@ -182,13 +195,13 @@
 
                 <ImageButton
                     android:id="@+id/btnPlay"
-                    android:layout_width="64dp"
-                    android:layout_height="64dp"
+                    android:layout_width="60dp"
+                    android:layout_height="60dp"
                     android:layout_marginStart="12dp"
                     android:layout_marginEnd="12dp"
                     android:background="@drawable/bg_mic_button"
                     android:contentDescription="@string/action_play"
-                    android:padding="16dp"
+                    android:padding="14dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_play" />
 
@@ -196,7 +209,7 @@
                     android:id="@+id/btnNext"
                     android:layout_width="48dp"
                     android:layout_height="48dp"
-                    android:background="@drawable/bg_icon_ripple"
+                    android:background="@drawable/bg_icon_outline"
                     android:contentDescription="@string/action_next"
                     android:padding="11dp"
                     android:scaleType="fitCenter"
@@ -207,11 +220,52 @@
                     android:layout_width="40dp"
                     android:layout_height="40dp"
                     android:layout_marginStart="8dp"
-                    android:background="@drawable/bg_icon_ripple"
+                    android:background="@drawable/bg_icon_outline"
                     android:contentDescription="@string/repeat_description"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_repeat" />
+            </LinearLayout>
+
+            <!-- VOLUME CONTROL -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/ivVolumeIcon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_music"
+                    app:tint="?attr/cTextMuted" />
+
+                <SeekBar
+                    android:id="@+id/seekVolume"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
+                    android:progressBackgroundTint="@color/seek_track"
+                    android:progressTint="?attr/cAccent"
+                    android:thumbTint="?attr/cAccent" />
+
+                <TextView
+                    android:id="@+id/tvVolumePercent"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minWidth="36dp"
+                    android:gravity="end"
+                    android:textColor="?attr/cTextSecondary"
+                    android:textSize="12sp"
+                    tools:ignore="HardcodedText"
+                    tools:text="80%" />
             </LinearLayout>
         </LinearLayout>
 
@@ -238,7 +292,7 @@
                     android:layout_weight="1"
                     android:letterSpacing="0.2"
                     android:text="@string/library_title"
-                    android:textColor="@color/text_primary"
+                    android:textColor="?attr/cTextPrimary"
                     android:textSize="13sp"
                     android:textStyle="bold" />
 
@@ -254,7 +308,7 @@
                     android:paddingEnd="12dp"
                     android:paddingBottom="6dp"
                     android:text="@string/sort_date"
-                    android:textColor="@color/purple_accent"
+                    android:textColor="?attr/cAccent"
                     android:textSize="12sp"
                     android:textStyle="bold" />
 
@@ -263,7 +317,7 @@
                     android:layout_width="36dp"
                     android:layout_height="36dp"
                     android:layout_marginStart="6dp"
-                    android:background="@drawable/bg_icon_ripple"
+                    android:background="@drawable/bg_icon_outline"
                     android:contentDescription="@string/refresh_description"
                     android:padding="8dp"
                     android:scaleType="fitCenter"
@@ -278,15 +332,15 @@
                 android:background="@drawable/bg_search"
                 android:drawableStart="@drawable/ic_search"
                 android:drawablePadding="8dp"
-                android:drawableTint="@color/text_muted"
+                android:drawableTint="?attr/cTextMuted"
                 android:hint="@string/search_hint"
                 android:imeOptions="actionSearch|flagNoExtractUi"
                 android:inputType="text"
                 android:maxLines="1"
                 android:paddingStart="12dp"
                 android:paddingEnd="12dp"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_muted"
+                android:textColor="?attr/cTextPrimary"
+                android:textColorHint="?attr/cTextMuted"
                 android:textSize="14sp" />
 
             <FrameLayout
@@ -316,7 +370,7 @@
                         android:alpha="0.7"
                         android:importantForAccessibility="no"
                         android:src="@drawable/ic_music"
-                        app:tint="@color/purple_accent" />
+                        app:tint="?attr/cAccent" />
 
                     <TextView
                         android:id="@+id/tvEmptyTitle"
@@ -324,7 +378,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="10dp"
                         android:gravity="center"
-                        android:textColor="@color/text_primary"
+                        android:textColor="?attr/cTextPrimary"
                         android:textSize="17sp"
                         android:textStyle="bold" />
 
@@ -335,7 +389,7 @@
                         android:layout_marginTop="6dp"
                         android:gravity="center"
                         android:maxWidth="280dp"
-                        android:textColor="@color/text_secondary"
+                        android:textColor="?attr/cTextSecondary"
                         android:textSize="13sp" />
 
                     <TextView

@@ -2,9 +2,9 @@ package com.example.aideskclock
 
 import android.app.Activity
 import android.view.Gravity
+import android.view.TextureView
 import android.view.View
 import android.view.ViewGroup
-import android.view.TextureView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -121,7 +121,7 @@ class LiveWallpaperSettings(
         col.orientation = LinearLayout.VERTICAL
         val name = TextView(act)
         name.text = item.file.name
-        name.setTextColor(ContextCompat.getColor(act, R.color.text_primary))
+        name.setTextColor(ThemeColors.get(act, R.color.text_primary))
         name.textSize = 14f
         name.maxLines = 1
         name.ellipsize = android.text.TextUtils.TruncateAt.END
@@ -132,7 +132,7 @@ class LiveWallpaperSettings(
         parts.add(String.format(java.util.Locale.US, "%.1f MB", item.file.length() / 1048576.0))
         if (item.durationMs == 0L && item.width == 0) parts.add(act.getString(R.string.live_unreadable))
         info.text = parts.joinToString(" · ")
-        info.setTextColor(ContextCompat.getColor(act, R.color.text_muted))
+        info.setTextColor(ThemeColors.get(act, R.color.text_muted))
         info.textSize = 12f
         col.addView(name)
         col.addView(info)

@@ -8,6 +8,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +57,9 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
     private lateinit var tvEmptyTitle: TextView
     private lateinit var tvEmptyDesc: TextView
     private lateinit var btnEmptyAction: TextView
+    private lateinit var seekVolume: SeekBar
+    private lateinit var tvVolumePercent: TextView
+    private lateinit var musicVisualizer: VisualizerView
     private lateinit var adapter: SongAdapter
 
     private var library: List<Song> = emptyList()
@@ -103,11 +107,13 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
             adapter.setCurrent(s.currentSong?.uri)
             setPlayIcon(s.isPlaying)
             updateModeIcons()
+            updateVisualizerState()
             if (isResumed) startProgress()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
             service = null
+            updateVisualizerState()
         }
     }
 
@@ -131,54 +137,149 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
         tvEmptyTitle = view.findViewById(R.id.tvEmptyTitle)
         tvEmptyDesc = view.findViewById(R.id.tvEmptyDesc)
         btnEmptyAction = view.findViewById(R.id.btnEmptyAction)
+        seekVolume = view.findViewById(R.id.seekVolume)
+        tvVolumePercent = view.findViewById(R.id.tvVolumePercent)
+        musicVisualizer = view.findViewById(R.id.musicVisualizer)
 
-        tvTitle.isSelected = true // marquee
+        setupList()
+        setupListeners()
+        setupVolumeControl()
+        updateSortLabel()
+        updateEmptyState()
+    }
 
-        adapter = SongAdapter(onClick = { playAt(it) })
+    override fun onStart() {
+        super.onStart()
+        bindMusicService()
+        if (hasStoragePermission()) {
+            refreshLibrary(manual = false)
+        } else if (!autoAskedStorage) {
+            autoAskedStorage = true
+            storagePermission.launch(AppFolders.audioPermission())
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (bound) startProgress()
+        service?.let {
+            showSong(it.currentSong, it.currentArt)
+            adapter.setCurrent(it.currentSong?.uri)
+            setPlayIcon(it.isPlaying)
+            updateModeIcons()
+        }
+        updateVisualizerState()
+        syncVolumeDisplay()
+    }
+
+    override fun onPause() {
+        stopProgress()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        unbindMusicService()
+        super.onStop()
+    }
+
+    override fun onDestroyView() {
+        ioExecutor.shutdownNow()
+        super.onDestroyView()
+    }
+
+    // ---------------------------------------------------------------- listener MusicService
+
+    override fun onSongChanged(song: Song?, art: Bitmap?) {
+        showSong(song, art)
+        adapter.setCurrent(song?.uri)
+        updateVisualizerState()
+    }
+
+    override fun onPlayStateChanged(isPlaying: Boolean) {
+        setPlayIcon(isPlaying)
+        updateVisualizerState()
+        if (isPlaying) startProgress() else stopProgress()
+    }
+
+    override fun onModeChanged() {
+        updateModeIcons()
+    }
+
+    override fun onError(message: String) {
+        if (isAdded) Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateVisualizerState() {
+        if (!isAdded) return
+        val ctx = requireContext()
+        val opts = VisualizerPrefs.load(ctx)
+        val p = ThemeManager.palette(ctx)
+        musicVisualizer.options = opts
+        musicVisualizer.setColors(p.textPrimary, p.accent, p.accentDeep, p.textMuted, p.surface, p.bgBottom)
+        musicVisualizer.isPlaying = service?.isPlaying == true
+    }
+
+    // ---------------------------------------------------------------- persiapa UI & event
+
+    private fun setupList() {
+        adapter = SongAdapter(
+            onClick = { pos -> playAt(pos) },
+            onLongClick = null
+        )
         rvSongs.layoutManager = LinearLayoutManager(requireContext())
         rvSongs.adapter = adapter
-        rvSongs.setHasFixedSize(true)
+    }
 
-        val prefs = requireContext().getSharedPreferences("ui", Context.MODE_PRIVATE)
-        sort = if (prefs.getString("sort", "date") == "name") Sort.NAME else Sort.DATE
-        updateSortLabel()
-
-        view.findViewById<View>(R.id.btnRefresh).setOnClickListener { refreshLibrary(manual = true) }
+    private fun setupListeners() {
         btnPlay.setOnClickListener { onPlayPauseClicked() }
-        view.findViewById<View>(R.id.btnNext).setOnClickListener { onSkipClicked(MusicService.ACTION_NEXT) }
-        view.findViewById<View>(R.id.btnPrev).setOnClickListener { onSkipClicked(MusicService.ACTION_PREV) }
-        btnShuffle.setOnClickListener { service?.toggleShuffle() }
-        btnRepeat.setOnClickListener { service?.cycleRepeat() }
+        view?.findViewById<View>(R.id.btnPrev)?.setOnClickListener { onSkipClicked(MusicService.ACTION_PREV) }
+        view?.findViewById<View>(R.id.btnNext)?.setOnClickListener { onSkipClicked(MusicService.ACTION_NEXT) }
+
+        btnShuffle.setOnClickListener {
+            requestNotificationPermissionOnce()
+            sendCommand(MusicService.ACTION_TOGGLE_SHUFFLE)
+        }
+        btnRepeat.setOnClickListener {
+            requestNotificationPermissionOnce()
+            sendCommand(MusicService.ACTION_CYCLE_REPEAT)
+        }
 
         btnSort.setOnClickListener {
             sort = if (sort == Sort.DATE) Sort.NAME else Sort.DATE
-            prefs.edit().putString("sort", if (sort == Sort.NAME) "name" else "date").apply()
             updateSortLabel()
             applyFilter()
-            rvSongs.scrollToPosition(0)
         }
 
-        btnEmptyAction.setOnClickListener {
-            if (!hasStoragePermission()) {
-                if (storageDenied) openAppSettings() else storagePermission.launch(audioPermission())
-            } else {
+        view?.findViewById<View>(R.id.btnRefresh)?.setOnClickListener {
+            if (hasStoragePermission()) {
                 refreshLibrary(manual = true)
+            } else {
+                storagePermission.launch(AppFolders.audioPermission())
             }
         }
 
         etSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, st: Int, c: Int, a: Int) {}
-            override fun onTextChanged(s: CharSequence?, st: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) {
-                query = s?.toString().orEmpty()
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                query = s?.toString() ?: ""
                 applyFilter()
             }
+            override fun afterTextChanged(s: Editable?) {}
         })
+
         etSearch.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_SEARCH) {
                 hideKeyboard()
                 true
             } else false
+        }
+
+        btnEmptyAction.setOnClickListener {
+            if (!hasStoragePermission()) {
+                if (storageDenied) openAppSettings() else storagePermission.launch(AppFolders.audioPermission())
+            } else {
+                refreshLibrary(manual = true)
+            }
         }
 
         seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -190,111 +291,94 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
                 userSeeking = true
             }
 
-            override fun onStopTrackingTouch(sb: SeekBar?) {
+            override fun onStopTrackingTouch(sb: SeekBar) {
                 userSeeking = false
-                service?.seekTo(seekBar.progress)
+                service?.seekTo(sb.progress)
             }
         })
-
-        showSong(null, null)
-        updateModeIcons()
-        updateEmptyState()
     }
 
-    override fun onStart() {
-        super.onStart()
-        val c = requireContext().applicationContext
-        boundContext = c
-        bound = c.bindService(
-            Intent(c, MusicService::class.java), connection, Context.BIND_AUTO_CREATE
-        )
-    }
+    private fun setupVolumeControl() {
+        val am = requireContext().getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
 
-    override fun onResume() {
-        super.onResume()
-        // Pemuatan awal dan izin hanya ketika halaman ini benar-benar tampil
-        if (hasStoragePermission()) {
-            if (!loaded) refreshLibrary(manual = false)
-            else if (LibraryRepository.songs !== library) {
-                library = LibraryRepository.songs // diperbarui dari Settings
-                applyFilter()
+        seekVolume.max = maxVol
+        seekVolume.progress = curVol
+        tvVolumePercent.text = "${(curVol * 100 / maxVol)}%"
+
+        seekVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) {
+                    try {
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, progress, 0)
+                    } catch (e: Exception) {
+                        // abaikan jika dibatasi OS
+                    }
+                    tvVolumePercent.text = "${(progress * 100 / maxVol)}%"
+                }
             }
-        } else if (!autoAskedStorage) {
-            autoAskedStorage = true
-            storagePermission.launch(audioPermission())
-        }
-        if (service != null) startProgress()
+
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
     }
 
-    override fun onPause() {
-        handler.removeCallbacks(progressTick)
-        super.onPause()
+    private fun syncVolumeDisplay() {
+        if (!isAdded) return
+        val am = requireContext().getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        seekVolume.progress = curVol
+        tvVolumePercent.text = "${(curVol * 100 / maxVol)}%"
     }
 
-    override fun onStop() {
-        handler.removeCallbacks(progressTick)
-        service?.let { if (it.listener === this) it.listener = null }
-        if (bound) {
-            boundContext?.unbindService(connection)
-            bound = false
+    // ---------------------------------------------------------------- service binding
+
+    private fun bindMusicService() {
+        if (bound) return
+        val app = requireContext().applicationContext
+        boundContext = app
+        val intent = Intent(app, MusicService::class.java)
+        app.startService(intent) // menjaga service tetap hidup
+        bound = app.bindService(intent, connection, Context.BIND_AUTO_CREATE)
+    }
+
+    private fun unbindMusicService() {
+        if (!bound) return
+        boundContext?.let {
+            service?.listener = null
+            it.unbindService(connection)
         }
+        bound = false
+        boundContext = null
         service = null
-        super.onStop()
-    }
-
-    override fun onDestroyView() {
-        handler.removeCallbacksAndMessages(null)
-        super.onDestroyView()
-    }
-
-    override fun onDestroy() {
-        ioExecutor.shutdownNow()
-        super.onDestroy()
     }
 
     private fun startProgress() {
-        handler.removeCallbacks(progressTick)
+        stopProgress()
         handler.post(progressTick)
     }
 
-    // ---------------------------------------------------------------- listener dari service
-
-    override fun onSongChanged(song: Song?, art: Bitmap?) {
-        showSong(song, art)
-        adapter.setCurrent(song?.uri)
-        updateProgress()
+    private fun stopProgress() {
+        handler.removeCallbacks(progressTick)
     }
 
-    override fun onPlayStateChanged(isPlaying: Boolean) = setPlayIcon(isPlaying)
-
-    override fun onModeChanged() = updateModeIcons()
-
-    override fun onMessage(text: String) {
-        if (isAdded) Toast.makeText(requireContext(), text, Toast.LENGTH_LONG).show()
-    }
-
-    // ---------------------------------------------------------------- library
-
-    private fun audioPermission(): String =
-        if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-        else Manifest.permission.READ_EXTERNAL_STORAGE
+    // ---------------------------------------------------------------- library & filter
 
     private fun hasStoragePermission(): Boolean =
-        ContextCompat.checkSelfPermission(requireContext(), audioPermission()) ==
-            PackageManager.PERMISSION_GRANTED
+        ContextCompat.checkSelfPermission(
+            requireContext(), AppFolders.audioPermission()
+        ) == PackageManager.PERMISSION_GRANTED
 
     private fun openAppSettings() {
-        startActivity(
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                .setData(Uri.fromParts("package", requireContext().packageName, null))
-        )
+        val i = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", requireContext().packageName, null)
+        }
+        startActivity(i)
     }
 
     private fun refreshLibrary(manual: Boolean) {
-        if (!hasStoragePermission()) {
-            updateEmptyState()
-            return
-        }
         val app = requireContext().applicationContext
         ioExecutor.execute {
             if (manual) {
@@ -337,6 +421,8 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
                 it.album.contains(q, ignoreCase = true)
         }
         adapter.submit(shown)
+        PlaybackQueue.songs = shown
+        service?.reloadQueue()
         updateEmptyState()
     }
 
@@ -421,7 +507,11 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
             Toast.makeText(requireContext(), R.string.no_songs_toast, Toast.LENGTH_SHORT).show()
             return
         }
-        if (service?.currentSong == null) playAt(0) else sendCommand(action)
+        if (service?.currentSong == null) playAt(0) else cmdSend(action)
+    }
+
+    private fun cmdSend(action: String) {
+        sendCommand(action)
     }
 
     private fun requestNotificationPermissionOnce() {
@@ -460,7 +550,7 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
             ivArt.setPadding(pad, pad, pad, pad)
             ivArt.scaleType = ImageView.ScaleType.FIT_CENTER
             ivArt.imageTintList =
-                ColorStateList.valueOf(ContextCompat.getColor(requireContext(), R.color.purple_accent))
+                ColorStateList.valueOf(ThemeColors.get(requireContext(), R.color.purple_accent))
             ivArt.setImageResource(R.drawable.ic_music)
         } else {
             ivArt.setPadding(0, 0, 0, 0)
@@ -478,8 +568,8 @@ class MusicFragment : Fragment(R.layout.fragment_music), MusicService.Listener {
 
     private fun updateModeIcons() {
         val s = service
-        val on = ContextCompat.getColor(requireContext(), R.color.purple_accent)
-        val off = ContextCompat.getColor(requireContext(), R.color.text_muted)
+        val on = ThemeColors.get(requireContext(), R.color.purple_accent)
+        val off = ThemeColors.get(requireContext(), R.color.text_muted)
         btnShuffle.setColorFilter(if (s?.shuffle == true) on else off)
         val mode = s?.repeatMode ?: 0
         btnRepeat.setImageResource(if (mode == 2) R.drawable.ic_repeat_one else R.drawable.ic_repeat)

@@ -32,6 +32,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
     private lateinit var alarmSettings: AlarmSettings
     private lateinit var liveSettings: LiveWallpaperSettings
     private lateinit var clockSettings: ClockSettings
+    private lateinit var visualizerSettings: VisualizerSettings
 
     private val io: ExecutorService = Executors.newSingleThreadExecutor()
     private var scanning = false
@@ -68,6 +69,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         buildThemeCards()
 
         clockSettings = ClockSettings(this, view.findViewById(R.id.clockBox)).also { it.bind() }
+        visualizerSettings = VisualizerSettings(this, view.findViewById(R.id.visualizerBox)).also { it.bind() }
         weatherSettings = WeatherSettings(this, view).also { it.bind() }
         alarmSettings = AlarmSettings(
             this, view,
@@ -91,6 +93,7 @@ class SettingsFragment : Fragment(R.layout.fragment_settings) {
         weatherSettings.render()
         alarmSettings.render()
         liveSettings.refresh()
+        visualizerSettings.refresh()
     }
 
     override fun onDestroy() {

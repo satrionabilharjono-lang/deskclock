@@ -20,7 +20,7 @@
         android:layout_height="wrap_content"
         android:minWidth="96dp"
         android:fontFamily="sans-serif-light"
-        android:textColor="@color/text_primary"
+        android:textColor="?attr/cTextPrimary"
         android:textSize="30sp" />
 
     <LinearLayout
@@ -36,7 +36,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/text_secondary"
+            android:textColor="?attr/cTextSecondary"
             android:textSize="14sp" />
 
         <TextView
@@ -45,7 +45,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="@color/text_muted"
+            android:textColor="?attr/cTextMuted"
             android:textSize="12sp" />
     </LinearLayout>
 
